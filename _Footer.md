@@ -1,0 +1,1 @@
+**box-memory** · MIT · [Repo](https://github.com/mrdulasolutions/BOX) · [Latest release](https://github.com/mrdulasolutions/BOX/releases/latest) · [Issues](https://github.com/mrdulasolutions/BOX/issues) · [Air-gapped variant](https://github.com/mrdulasolutions/BOX-Onprem)

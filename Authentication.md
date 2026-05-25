@@ -87,10 +87,83 @@ OAuth scopes (`root_readwrite`, `ai.readwrite`, `docgen.readwrite`) don't widen 
 
 See [[Operational Notes]] Note 2 for the diagnostic flow.
 
+## Using the plugin with non-Claude agent harnesses
+
+Claude Code and Cowork handle Box OAuth transparently via Settings → Connectors → Box. **Every other agent harness** (Hermes, OpenClaw, Codex, Cursor, custom) requires manual setup because Box's OAuth server **does not support Dynamic Client Registration (DCR)**.
+
+If your harness tries to auto-register against `mcp.box.com`, you get 401. Box requires a pre-registered Box Custom App with `client_id` + `client_secret`.
+
+### The shape of the manual flow (any harness)
+
+1. **Create a Box Custom App** in the [developer console](https://app.box.com/developers/console)
+   - Custom App → User Authentication (OAuth 2.0)
+   - Configuration → **OAuth 2.0 Redirect URI**: your harness's exact callback URI (varies — see per-harness section)
+   - Configuration → **Application Scopes**: enable
+     - **Read/write all files** (`root_readwrite`)
+     - **Manage enterprise properties** (`manage_enterprise_properties`)
+     - **Manage AI** (`ai.readwrite`)
+   - Save and copy `Client ID` + `Client Secret`
+
+2. **Configure your harness** with the `client_id`, `client_secret`, and OAuth flag (see per-harness section).
+
+3. **Trigger the OAuth flow** once. Browser opens, Box login, click Authorize. Tokens cache and auto-refresh.
+
+4. **Reload MCP** in your harness so the session sees the new tool list.
+
+The plugin's `/box-mcp-check --harness=<name>` skill walks you through the right flow per harness — invoke it when setup fails.
+
+### Hermes (verified working)
+
+- **Redirect URI:** `http://127.0.0.1:8723/callback` (exact)
+- **Config file:** `~/.hermes/config.yaml`
+- **Config block:**
+  ```yaml
+  mcp_servers:
+    box:
+      url: https://mcp.box.com
+      auth: oauth                # REQUIRED — see gotcha below
+      oauth:
+        client_id: <from Box app>
+        client_secret: <from Box app>
+        redirect_port: 8723
+  ```
+
+**The `auth: oauth` silent-failure gotcha:** without the top-level `auth: oauth` key, `hermes mcp test box` reports `Auth: none` and the server 401s — even though the `oauth:` credentials block parsed correctly. This is the #1 setup failure mode. If you see "Auth: none", add the `auth: oauth` line and re-run.
+
+**Post-OAuth reload:** Hermes loads MCP tools at session start (for prompt caching). After OAuth succeeds, the box-* skills in your current session won't see the toolset until you start a new session (`/new`) or run `/reload-mcp`.
+
+**Verified:** Hermes + Claude 4.7 + Box Custom App + 30 tools live (2026-05-25).
+
+### Generic (OpenClaw, Codex, Cursor, custom harnesses)
+
+The dev-console setup is identical to Hermes. What changes per harness:
+
+1. **Redirect URI** — your harness's specific callback URI. Check harness docs.
+2. **Config file location** — `~/.<harness>/...` typically; varies.
+3. **Auth flag key** — some harnesses require a separate `auth: oauth` (or equivalent) key. Always check.
+
+`/box-mcp-check --harness=generic` asks you these three questions, then walks you through the rest.
+
+For starting-point patterns per harness, see [`references/harness-oauth-setup.md`](https://github.com/mrdulasolutions/BOX/blob/main/references/harness-oauth-setup.md) in the repo.
+
+### Model floor for setup
+
+The setup flow involves dev-console navigation, copying credentials, editing YAML/TOML config, parsing silent failure modes. **Verified with Claude 4.5+.** Weaker models may stall, especially on Hermes's `auth: oauth` silent failure.
+
+**Workaround for weak-model deployments:** do the one-time setup in a Claude 4.5+ session, then any model can use the connection afterwards. Tokens persist in the harness config; the agent doesn't redo OAuth per session.
+
+### When to use this section vs the standard flow
+
+- **Claude Code / Cowork users:** ignore this section. Use Settings → Connectors → Box. The Anthropic-side Box integration handles OAuth.
+- **Anyone else running Claude/another model in their own harness:** read this. You're in DIY OAuth land.
+- **Headless service-account agents:** use CCG instead (see "Why CCG for headless" above) — no user OAuth flow needed.
+
 ## See also
 
 - [[Box MCP Setup]] — for Claude users (OAuth via official remote MCP)
+- [[box-mcp-check]] — `--harness=hermes|generic` surfaces harness-specific setup walkthroughs
 - [[Framework Integrations]] — LangChain / LlamaIndex specifics
 - [[Operational Notes]] Note 2 — stale OAuth after tier upgrade
 - [Box CCG guide](https://developer.box.com/guides/authentication/client-credentials)
 - [Box SDKs index](https://developer.box.com/sdks-and-tools)
+- [`references/harness-oauth-setup.md`](https://github.com/mrdulasolutions/BOX/blob/main/references/harness-oauth-setup.md) — per-harness OAuth setup source-of-truth
